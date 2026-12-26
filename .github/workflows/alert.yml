@@ -9,6 +9,8 @@ concurrency:
   group: alert
 jobs:
   alert:
+    # 저장소 변수 ENABLED=true 일 때만 자동 실행. 손으로 누르는 실행은 항상 됨
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
