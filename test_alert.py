@@ -153,6 +153,16 @@ alert.summarize = lambda *a: {"send": True, "interview": True, "title": "t", "su
 alert.main(False)
 assert got == [("맨시티", "9"), "토트넘"], got
 
+# 기사와 기자 글은 날짜순으로 섞어 보낸다
+alert.STATE.unlink()
+got.clear()
+hour = alert.timedelta(hours=1)
+alert.collect = lambda cutoff, daily: [(now - 3 * hour, "Arsenal sign Kane", "BBC", "https://x"), (now - hour, "Chelsea sign Mbappe", "BBC", "https://x")]
+alert.collect_posts = lambda cutoff: [(now - 2 * hour, "Sesko out", "centredevils", "https://x")]
+alert.INTERVIEWS = {}
+alert.main(False)
+assert got == ["아스널", "맨유", "첼시"], got
+
 # 지난 소식을 올리다가 빠진 것이 있으면 실패로 알린다
 alert.os.environ["SINCE"] = "2026-12-20"
 alert.PROBLEMS.clear()

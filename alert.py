@@ -382,6 +382,7 @@ def main(dry):
     failed, deadline = 0, time.monotonic() + (3000 if since else 150)  # 마지막 한 건이 5분 걸려도 작업 제한 10분 안에 끝남. 남은 소식은 다음 실행에서 처리
     news = [(classify(title, source), when, title, source, link) for when, title, source, link in collect(cutoff, daily=bool(since) or dry)]
     news += [("post", when, text, source, link) for when, text, source, link in collect_posts(cutoff)]
+    news.sort(key=lambda item: item[1])  # 기사와 기자 글을 섞어 날짜순으로 보냄
     for kind, when, title, source, link in news:
         if time.monotonic() > deadline:
             problem("시간이 모자라 남은 소식이 있음")
