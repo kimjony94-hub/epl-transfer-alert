@@ -62,6 +62,8 @@ assert alert.teams_in("Man City agree deal with Spurs for Romero", "BBC") == ["�
 assert alert.teams_in("Richarlison departs", "Tottenham Hotspur") == ["토트넘"]
 assert alert.teams_in("Here we go! Nusa to #AFC", "Fabrizio Romano") == ["아스널"]
 assert alert.teams_in("AFC Bournemouth and Newcastle United in talks", "BBC") == []
+assert alert.teams_in("Sesko out until late January", "centredevils") == ["맨유"]
+assert set(alert.BEAT) <= set(alert.TELEGRAM.values()) | set(alert.BLUESKY.values()) and set(alert.BEAT.values()) <= set(alert.TEAMS)
 one = [{"kind": "near", "title": "Man City agree deal with Spurs for Romero", "team": "맨시티"}]
 assert is_repeat("near", one[0]["title"], "맨시티", one) and not is_repeat("near", one[0]["title"], "토트넘", one)
 
@@ -72,6 +74,16 @@ feed = ET.fromstring(f"<r><item><title>no date</title></item><item><title>bad</t
                      f"<item><title>good</title><link>u</link><pubDate>{now}</pubDate></item></r>").findall("item")
 alert.fetch = lambda url: feed
 assert {i[1] for i in alert.collect(1)} == {"good"}
+
+# 텔레그램 이전 쪽을 못 읽어도 최신 글은 남는다
+def fake_page(url):
+    if "before=" in url:
+        raise OSError("down")
+    return ('<div class="tgme_widget_message_wrap"><div data-post="centredevils/9"><div class="tgme_widget_message_text">Sesko out @centredevils</div>'
+            '<a href="https://t.me/centredevils/9"><time datetime="2026-12-26T14:00:00+00:00"></a>')
+real_open, alert.open_url = alert.open_url, fake_page
+assert [p[1:] for p in alert.telegram_posts("centredevils")] == [("Sesko out", "centredevils", "https://t.me/centredevils/9")]
+alert.open_url = real_open
 
 # 디스코드가 저장을 확인해 준 경우에만 보낸 것으로 본다
 urls = []
