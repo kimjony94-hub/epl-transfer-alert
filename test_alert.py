@@ -7,7 +7,7 @@ import alert
 
 real_collect = alert.collect
 alert.os.environ.pop("SINCE", None)  # 서버에서 지난 소식을 올릴 때도 시험은 평소 조건으로
-from alert import classify, is_repeat
+from alert import classify, is_repeat, similar
 
 CASES = [
     ("Spurs' Richarlison joins Trabzonspor, links up with Salah and Fabinho", "Reuters", "official"),
@@ -48,17 +48,17 @@ for title, source, want in CASES:
     assert classify(title, source) == want, (title, classify(title, source), want)
 
 sent = [{"kind": "near", "title": "Richarlison set for Trabzonspor transfer after Tottenham agree deal"}]
-assert is_repeat("near", "Trabzonspor agree fee for Spurs striker Richarlison", "아스널", sent)
-assert not is_repeat("official", "Richarlison joins Trabzonspor from Spurs", "아스널", sent)
-assert not is_repeat("near", "Real Madrid agree deal for Arsenal defender Saliba", "아스널", sent)
-assert is_repeat("official", "Richarlison joins Trabzonspor from Spurs", "아스널", [{"kind": "official", "title": "Richarlison departs"}])
+assert similar("near", "Trabzonspor agree fee for Spurs striker Richarlison", "아스널", sent)
+assert not similar("official", "Richarlison joins Trabzonspor from Spurs", "아스널", sent)
+assert not similar("near", "Real Madrid agree deal for Arsenal defender Saliba", "아스널", sent)
+assert similar("official", "Richarlison joins Trabzonspor from Spurs", "아스널", [{"kind": "official", "title": "Richarlison departs"}])
 # 기자 글은 같은 선수의 후속 소식도 보내고, 똑같은 글만 막는다
-assert not is_repeat("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "post", "title": "Arsenal open talks for Antonio Nusa"}])
-assert is_repeat("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "skip", "title": "Here we go! Nusa to Arsenal"}])
+assert not similar("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "post", "title": "Arsenal open talks for Antonio Nusa"}])
+assert is_repeat("Here we go! Nusa to Arsenal", "아스널", [{"kind": "skip", "title": "Here we go! Nusa to Arsenal"}])
 
 # 연재 이름(DealSheet)만 같은 다른 편은 중복이 아니다
-assert not is_repeat("article", "The Transfer DealSheet: Latest for Arsenal", "아스널",
-                     [{"kind": "article", "title": "Arsenal January Transfer DealSheet: Latest on Nusa and Saliba"}])
+assert not similar("article", "The Transfer DealSheet: Latest for Arsenal", "아스널",
+                   [{"kind": "article", "title": "Arsenal January Transfer DealSheet: Latest on Nusa and Saliba"}])
 
 # 팀 이름으로 채널을 나누고, 두 팀이 나오면 두 채널에 모두 보낸다
 assert alert.teams_in("Man City agree deal with Spurs for Romero", "BBC") == ["맨시티", "토트넘"]
@@ -68,7 +68,7 @@ assert alert.teams_in("AFC Bournemouth and Newcastle United in talks", "BBC") ==
 assert alert.teams_in("Sesko out until late January", "centredevils") == ["맨유"]
 assert set(alert.BEAT) <= set(alert.TELEGRAM.values()) | set(alert.BLUESKY.values()) and set(alert.BEAT.values()) <= set(alert.TEAMS)
 one = [{"kind": "near", "title": "Man City agree deal with Spurs for Romero", "team": "맨시티"}]
-assert is_repeat("near", one[0]["title"], "맨시티", one) and not is_repeat("near", one[0]["title"], "토트넘", one)
+assert is_repeat(one[0]["title"], "맨시티", one) and not is_repeat(one[0]["title"], "토트넘", one)
 
 # 날짜가 깨진 기사 하나가 같은 피드의 다음 기사를 막지 않는다
 logging.disable()  # 일부러 깨뜨린 입력의 경고는 숨김
@@ -128,7 +128,7 @@ alert.os.environ["WEBHOOKS_JSON"] = json.dumps({team: team for team in alert.TEA
 alert.collect = lambda cutoff, daily: [(datetime.now(timezone.utc), one[0]["title"], "BBC", "https://x")]
 alert.collect_posts = lambda days: []
 alert.read_article = lambda source, link: (link, "")
-alert.summarize = lambda *a: {"send": True, "interview": False, "title": "t", "summary": ["s"]}
+alert.summarize = lambda *a: {"send": True, "repeat": [], "interview": False, "title": "t", "summary": ["s"]}
 got, broken = [], {"토트넘"}
 def fake_post(url, payload, thread=None):
     if url in broken:
@@ -149,7 +149,7 @@ assert got == ["맨시티", "토트넘"], got
 alert.STATE.unlink()
 got.clear()
 alert.INTERVIEWS = {"맨시티": "9"}
-alert.summarize = lambda *a: {"send": True, "interview": True, "title": "t", "summary": ["s"]}
+alert.summarize = lambda *a: {"send": True, "repeat": [], "interview": True, "title": "t", "summary": ["s"]}
 alert.main(False)
 assert got == [("맨시티", "9"), "토트넘"], got
 
@@ -162,6 +162,44 @@ alert.collect_posts = lambda cutoff: [(now - 2 * hour, "Sesko out", "centredevil
 alert.INTERVIEWS = {}
 alert.main(False)
 assert got == ["아스널", "맨유", "첼시"], got
+
+# 이름이 겹쳐도 버리지 않고 요약 단계의 판단을 따르며, 같은 소식이면 비슷한 글을 받은 채널에만 보내지 않는다
+def sent_before(repeat, **past):
+    """채널마다 비슷한 소식(past)을 보낸 상태에서 새 기사가 왔을 때 전송된 채널과 비교에 쓴 제목"""
+    alert.STATE.write_text(json.dumps([{"kind": "near", "title": title, "team": team, "at": now.isoformat()} for team, title in past.items()]), encoding="utf-8")
+    got.clear()
+    asked = []
+    def judge(*a):
+        asked.append(a[4])
+        if repeat is None:
+            raise RuntimeError("down")
+        return {"send": True, "repeat": repeat, "interview": False, "title": "t", "summary": ["s"]}
+    alert.summarize = judge
+    alert.main(False)
+    first = list(got)
+    alert.main(False)
+    return first, got[len(first):], asked
+alert.collect = lambda cutoff, daily: [(now, one[0]["title"], "BBC", "https://x")]
+alert.collect_posts = lambda cutoff: []
+city, spurs = "Man City agree Romero fee", "Spurs agree Romero loan"
+assert sent_before([], 맨시티=city) == (["맨시티", "토트넘"], [], [[city]])
+assert sent_before([1], 맨시티=city) == (["토트넘"], [], [[city]])
+assert sent_before(None, 맨시티=city) == (["토트넘"], [], [[city], [city]])  # 판단하지 못한 채널만 다시 시도
+# 두 채널에 서로 다른 비슷한 소식이 있으면, 같은 소식을 받은 채널에서만 뺀다
+assert sent_before([1], 맨시티=city, 토트넘=spurs) == (["토트넘"], [], [[city, spurs]])
+assert sent_before([2], 맨시티=city, 토트넘=spurs) == (["맨시티"], [], [[city, spurs]])
+assert sent_before([1, 2], 맨시티=city, 토트넘=spurs) == ([], [], [[city, spurs]])
+assert sent_before([0, 9], 맨시티=city, 토트넘=spurs) == (["맨시티", "토트넘"], [], [[city, spurs]])  # 없는 번호는 무시
+alert.summarize = lambda *a: {"send": True, "repeat": [], "interview": False, "title": "t", "summary": ["s"]}
+
+# 긴 기사 제목도 끝까지 넘겨야 뒷부분의 새 소식을 알아본다
+long = one[0]["title"] + " after weeks of talks over the fee, the wages and the length of the contract" + " as Rodrygo joins too"
+alert.collect = lambda cutoff, daily: [(now, long, "BBC", "https://x")]
+alert.STATE.unlink()
+seen_titles = []
+alert.summarize = lambda *a: seen_titles.append(a[1]) or {"send": True, "repeat": [], "interview": False, "title": "t", "summary": ["s"]}
+alert.main(False)
+assert len(long) > 100 and seen_titles == [long], seen_titles
 
 # 지난 소식을 올리다가 빠진 것이 있으면 실패로 알린다
 alert.os.environ["SINCE"] = "2026-12-20"

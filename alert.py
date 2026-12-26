@@ -108,12 +108,15 @@ def names(title):
     return {w.lower() for w in re.findall(r"\b[A-Z][A-Za-z]{3,}", plain)} - COMMON
 
 
-def is_repeat(kind, title, team, history):
-    # shortcut: 고유명사 2개(또는 한쪽 전부)가 겹치면 같은 이적으로 봄, 중복/누락이 거슬리면 LLM 분류로 교체
+def is_repeat(title, team, history):
+    return any(h["title"] == title for h in history if h.get("team", team) == team)
+
+
+def similar(kind, title, team, history):
+    """같은 소식일 수 있는 이미 보낸 제목들. 이름만 겹치는 다른 소식도 있어 최종 판단은 summarize 가 한다."""
     def same(a, b):
         return len(a & b) >= 2 or bool(a and b and (a <= b or b <= a))
-    return any(h["title"] == title or (h["kind"] == kind != "post" and same(names(title), names(h["title"])))
-               for h in history if h.get("team", team) == team)
+    return [h["title"] for h in history if h["kind"] == kind != "post" and h.get("team", team) == team and same(names(title), names(h["title"]))]
 
 
 PROBLEMS = []  # 이번 실행에서 못 읽거나 못 보낸 것
@@ -287,17 +290,21 @@ send=false 로 할 것: 과거 이적을 돌아보는 옛날 이야기·회고·
 기자 SNS 글에 [@이름]처럼 원래 보도한 기자나 매체가 적혀 있으면 요약 마지막 항목에 "원출처: 이름"으로 남긴다. 인터뷰는 누가 한 말인지 밝힌다.
 그 외에는 send=true.
 title: 핵심을 담은 자연스러운 한국어 제목, 40자 안팎.
+repeat: 입력의 "이미 보낸 소식" 중 이 기사와 같은 소식의 번호를 모두 적는다. 같은 선수(또는 감독)의 같은 상대 구단, 같은 진행 단계를 전할 뿐 새로운 사실이 없으면 같은 소식이다. 매체만 다른 같은 보도도 같은 소식이다.
+선수·상대 구단·진행 단계가 다르거나, 여러 소식을 묶은 기사에 새 소식이 있거나, 확실하지 않으면 적지 않는다. 없으면 빈 목록. "이미 보낸 소식"은 비교에만 쓰고 요약에 넣지 않는다. 같은 소식이 있어도 title과 summary는 채운다.
 interview: 감독·선수·구단 관계자가 직접 한 말을 전하는 것이 핵심이면 true. 기자의 보도나 해설이면 false.
 summary: 핵심 사실 2~3개. 각 항목은 한국어 한 문장으로, 문장을 그대로 번역하지 말고 새로 정리한다. 이적료·계약 기간·협상 단계가 있으면 우선한다.
 입력에 있는 사실만 쓴다. 본문이 없으면 제목에서 알 수 있는 내용만 한 항목으로 쓰고 배경지식을 덧붙이지 마라.
 보도·관심 단계를 확정처럼 쓰지 마라. 선수·구단 이름은 한국에서 흔히 쓰는 표기로, 한글로만 쓴다."""
-SCHEMA = {"type": "object", "required": ["send", "interview", "title", "summary"], "properties": {
-    "send": {"type": "boolean"}, "interview": {"type": "boolean"}, "title": {"type": "string"}, "summary": {"type": "array", "items": {"type": "string"}}}}
+SCHEMA = {"type": "object", "required": ["send", "repeat", "interview", "title", "summary"], "properties": {
+    "send": {"type": "boolean"}, "repeat": {"type": "array", "items": {"type": "integer"}}, "interview": {"type": "boolean"}, "title": {"type": "string"}, "summary": {"type": "array", "items": {"type": "string"}}}}
 
 
-def summarize(when, title, source, body):
+def summarize(when, title, source, body, past=()):
     """이 PC에 로그인된 Claude Code로 한국어 요약을 만든다. 기사는 외부 글이므로 도구 없이 실행한다."""
     text = f"오늘: {datetime.now():%Y-%m-%d}\n기사 날짜: {when:%Y-%m-%d}\n출처: {source}\n제목: {title}\n본문:\n{body or '(본문 없음)'}"
+    if past:
+        text = "이미 보낸 소식:\n" + "\n".join(f"{n}. {t}" for n, t in enumerate(past, 1)) + f"\n\n{text}"
     run = subprocess.run(
         [shutil.which("claude") or "claude", "-p", "--model", "sonnet", "--safe-mode", "--tools", "", "--strict-mcp-config",
          "--no-session-persistence", "--output-format", "json", "--system-prompt", PROMPT, "--json-schema", json.dumps(SCHEMA)],
@@ -387,25 +394,35 @@ def main(dry):
         if time.monotonic() > deadline:
             problem("시간이 모자라 남은 소식이 있음")
             break
-        todo = [team for team in teams_in(title, source) if kind and not is_repeat(kind, title, team, history)]
+        todo = [team for team in teams_in(title, source) if kind and not is_repeat(title, team, history)]
         if not todo:
             continue
         if dry:
             print(f"#{' #'.join(todo)} {when:%m-%d %H:%M} {KINDS[kind][0]} | {title} ({source})")
             history += [{"kind": kind, "title": title, "team": team} for team in todo]
         else:
+            past = {team: similar(kind, title, team, history) for team in todo}
+            compare = list(dict.fromkeys(t for titles in past.values() for t in titles))
             link, body = (link, title) if kind == "post" else read_article(source, link)
             try:
-                korean = summarize(when, title[:100], f"기자 SNS ({source})" if kind == "post" else source, body)
+                # 기자 글은 전문이 본문으로도 들어가므로 제목만 줄인다. 기사 제목은 뒷부분에 새 소식이 있을 수 있어 그대로 비교
+                korean = summarize(when, title[:100] if kind == "post" else title, f"기자 SNS ({source})" if kind == "post" else source, body, compare)
             except Exception as e:  # 요약이 안 돼도 소식 자체는 보냄
                 problem("summary failed: %s", e)
                 korean = None
                 if kind == "post":  # 이적과 무관한 글이 많아 확인 없이는 보내지 않고 다음 실행에 재시도
                     continue
+                todo = [team for team in todo if not past[team]]  # 이미 보낸 소식인지 모르는 채널은 다음 실행에 재시도
             if korean and not korean["send"]:
                 history.append({"kind": "skip", "title": title, "at": datetime.now(timezone.utc).isoformat()})
                 save(history)
                 continue
+            if korean and korean["repeat"]:  # 그 소식을 실제로 받은 채널만 빼고, 나머지 채널에는 그대로 보냄
+                same = {t for n, t in enumerate(compare, 1) if n in korean["repeat"]}
+                got = [team for team in todo if same & set(past[team])]
+                history += [{"kind": "skip", "title": title, "team": team, "at": datetime.now(timezone.utc).isoformat()} for team in got]
+                save(history)
+                todo = [team for team in todo if team not in got]
             for team in todo:
                 try:
                     post(hooks[team], embed(kind, when, title, source, link, korean, bool(body)),

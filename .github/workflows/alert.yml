@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: ${{ inputs.since && 70 || 10 }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }} # 차례를 기다린 실행도 최신 seen.json 을 받아야 중복 전송이 없음
       - run: npm install -g @anthropic-ai/claude-code
       - run: python3 test_alert.py && python3 alert.py
         env:
