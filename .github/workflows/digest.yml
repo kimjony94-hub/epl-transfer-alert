@@ -1,0 +1,22 @@
+name: EPL weekly digest
+# 디스코드의 "정리본 보기" 버튼을 누르면 button/worker.js 가 실행한다
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: digest
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }}
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: python3 alert.py --digest
+        env:
+          WEEKLY_HOOK: ${{ secrets.WEEKLY_HOOK }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

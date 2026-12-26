@@ -142,6 +142,7 @@ except RuntimeError:
     pass
 broken = set()
 alert.main(False)
+assert all(h["when"] and h["link"] and h["ko"] == "t s" for h in json.loads(alert.STATE.read_text(encoding="utf-8")))
 alert.main(False)
 assert got == ["맨시티", "토트넘"], got
 
@@ -211,6 +212,45 @@ try:
     raise SystemExit("빠진 소식을 알리지 않음")
 except RuntimeError:
     del alert.os.environ["SINCE"]
+
+# 최근 7일 정리: 보낸 날이 아닌 기사 날짜로 고르고, 날짜순으로 넘긴다
+utc = lambda *a: datetime(*a, tzinfo=timezone.utc)
+end = utc(2026, 12, 28, 7).astimezone(timezone(alert.timedelta(hours=9)))
+week = [{"kind": "near", "title": title, "team": team, "at": utc(2026, 12, 27).isoformat(), "when": when.isoformat(), "link": f"https://{title}"} for title, team, when in [
+    ("late", "첼시", utc(2026, 12, 26)), ("early", "첼시", utc(2026, 12, 21, 7)), ("old", "첼시", utc(2026, 12, 21, 6)), ("other", "맨유", utc(2026, 12, 25))]]
+texts = []
+alert.ask = lambda text, *a: texts.append(text) or {"items": [{"section": "영입설", "text": "나", "source": 9}, {"section": "영입", "text": "가", "source": 1}]}
+body = alert.weekly("첼시", end, week)["embeds"][0]["description"]
+assert body == "**✅ 영입**\n• 가 ([근거](https://early))\n\n**👀 영입 링크**\n• 나", body
+assert texts[0].endswith("\n\n1. 2026-12-21 16:00 [🔥 거의 오피셜] early\n2. 2026-12-26 09:00 [🔥 거의 오피셜] late"), texts[0]
+assert "없습니다" in alert.weekly("토트넘", end, week)["embeds"][0]["description"] and len(texts) == 1
+# 글자 제한을 넘으면 가장 긴 링크부터 빼고, 소식은 하나도 빠뜨리지 않는다
+alert.ask = lambda *a: {"items": [{"section": "영입", "text": f"긴{n}" + "가" * 300, "source": 1} for n in range(14)] + [{"section": "이탈", "text": "끝", "source": 2}]}
+wordy = [{**week[1], "link": "https://" + "a" * 5000}, {**week[0], "link": "https://short"}]
+body = alert.weekly("첼시", end, wordy)["embeds"][0]["description"]
+assert len(body) <= 4096 and all(f"긴{n}가" in body for n in range(14)) and body.endswith("• 끝 ([근거](https://short))") and "aaa" not in body, body
+
+# 한 팀은 정리가, 한 팀은 전송이 실패해도 나머지 팀과 다음에 누를 버튼은 올라가고, 실행은 실패로 끝난다
+alert.STATE.write_text("[]", encoding="utf-8")
+real_weekly, real_post, order = alert.weekly, alert.post, []
+def one_down(team, end, history):
+    if team == "첼시":
+        raise RuntimeError("down")
+    return {"content": team}
+def post_down(url, payload):
+    if payload["content"] == "리버풀":
+        raise RuntimeError("down")
+    order.append(payload["content"])
+alert.weekly, alert.post = one_down, post_down
+alert.open_url, alert.button = lambda url: '{"channel_id": "5"}', order.append
+alert.os.environ["WEEKLY_HOOK"] = "x"
+try:
+    alert.digest()
+    raise SystemExit("정리 실패를 알리지 않음")
+except RuntimeError as e:
+    assert "첼시" in str(e) and "리버풀" in str(e)
+assert "첼시 정리에 실패" in order.pop(1) and order == ["아스널", "맨시티", "맨유", "토트넘", "5"], order
+alert.weekly, alert.post, alert.open_url = real_weekly, real_post, real_open
 
 # 검색어는 짧아야 구글이 날짜 조건까지 지킨다
 assert all(len(q) < 250 for q in alert.SEARCHES)
