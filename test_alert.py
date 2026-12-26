@@ -45,13 +45,21 @@ for title, source, want in CASES:
     assert classify(title, source) == want, (title, classify(title, source), want)
 
 sent = [{"kind": "near", "title": "Richarlison set for Trabzonspor transfer after Tottenham agree deal"}]
-assert is_repeat("near", "Trabzonspor agree fee for Spurs striker Richarlison", sent)
-assert not is_repeat("official", "Richarlison joins Trabzonspor from Spurs", sent)
-assert not is_repeat("near", "Real Madrid agree deal for Arsenal defender Saliba", sent)
-assert is_repeat("official", "Richarlison joins Trabzonspor from Spurs", [{"kind": "official", "title": "Richarlison departs"}])
+assert is_repeat("near", "Trabzonspor agree fee for Spurs striker Richarlison", "아스널", sent)
+assert not is_repeat("official", "Richarlison joins Trabzonspor from Spurs", "아스널", sent)
+assert not is_repeat("near", "Real Madrid agree deal for Arsenal defender Saliba", "아스널", sent)
+assert is_repeat("official", "Richarlison joins Trabzonspor from Spurs", "아스널", [{"kind": "official", "title": "Richarlison departs"}])
 # 기자 글은 같은 선수의 후속 소식도 보내고, 똑같은 글만 막는다
-assert not is_repeat("post", "Here we go! Nusa to Arsenal", [{"kind": "post", "title": "Arsenal open talks for Antonio Nusa"}])
-assert is_repeat("post", "Here we go! Nusa to Arsenal", [{"kind": "skip", "title": "Here we go! Nusa to Arsenal"}])
+assert not is_repeat("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "post", "title": "Arsenal open talks for Antonio Nusa"}])
+assert is_repeat("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "skip", "title": "Here we go! Nusa to Arsenal"}])
+
+# 팀 이름으로 채널을 나누고, 두 팀이 나오면 두 채널에 모두 보낸다
+assert alert.teams_in("Man City agree deal with Spurs for Romero", "BBC") == ["맨시티", "토트넘"]
+assert alert.teams_in("Richarlison departs", "Tottenham Hotspur") == ["토트넘"]
+assert alert.teams_in("Here we go! Nusa to #AFC", "Fabrizio Romano") == ["아스널"]
+assert alert.teams_in("AFC Bournemouth and Newcastle United in talks", "BBC") == []
+one = [{"kind": "near", "title": "Man City agree deal with Spurs for Romero", "team": "맨시티"}]
+assert is_repeat("near", one[0]["title"], "맨시티", one) and not is_repeat("near", one[0]["title"], "토트넘", one)
 
 # 날짜가 깨진 기사 하나가 같은 피드의 다음 기사를 막지 않는다
 logging.disable()  # 일부러 깨뜨린 입력의 경고는 숨김
@@ -75,6 +83,31 @@ try:
     raise SystemExit("저장 확인이 없는데 성공으로 처리함")
 except KeyError:
     pass
+
+# 한 채널만 실패하면 다음 실행에서 그 채널에만 다시 보낸다
+import tempfile
+from pathlib import Path
+alert.STATE = Path(tempfile.mkdtemp()) / "seen.json"
+alert.os.environ["WEBHOOKS_JSON"] = json.dumps({team: team for team in alert.TEAMS})
+alert.collect = lambda days: [(datetime.now(timezone.utc), one[0]["title"], "BBC", "https://x")]
+alert.collect_posts = lambda days: []
+alert.read_article = lambda source, link: (link, "")
+alert.summarize = lambda *a: {"send": True, "title": "t", "summary": ["s"]}
+got, broken = [], {"토트넘"}
+def fake_post(url, payload):
+    if url in broken:
+        raise RuntimeError("down")
+    got.append(url)
+alert.post = fake_post
+try:
+    alert.main(False)
+    raise SystemExit("전송 실패를 알리지 않음")
+except RuntimeError:
+    pass
+broken = set()
+alert.main(False)
+alert.main(False)
+assert got == ["맨시티", "토트넘"], got
 
 # 설치 전에 복사돼 있던 주소는 무시하지만, 다른 것을 복사한 뒤 다시 복사하면 받는다
 a, b = "https://discord.com/api/webhooks/1/a", "https://discord.com/api/webhooks/2/b"

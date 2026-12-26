@@ -58,12 +58,20 @@ TRANSFER = (r"\b(transfers?|sign|join|signings?|signs|loan(ed)?|january window|g
 NOT_STORY = r"\b(coach|manager|director|title|top four|relegation|injur\w+|fitness|record|sponsor\w*|ownership|refinance|lineup|team news)\b"
 NOT_PLAYER = r"\b(owner\w*|takeover|stake|shares|stadium|old trafford|club (put )?up for sale)\b"
 
-# 종류: (채널, 표시, 색)
-KINDS = {"official": ("영입-소식", "✅ 오피셜", 0x2ECC71), "near": ("영입-소식", "🔥 거의 오피셜", 0xE67E22),
-         "free": ("fa-소식", "🆓 FA", 0x9B59B6), "listed": ("fa-소식", "🏷️ 매물", 0x3498DB),
-         "post": ("거피셜", "🗣️ 거피셜", 0xE74C3C),
-         "link": ("링크-소식", "👀 링크", 0xF1C40F), "article": ("기사-모음", "📰 기사", 0x95A5A6)}
-CHANNELS = ["fa-소식", "영입-소식", "링크-소식", "기사-모음", "거피셜"]
+# 종류: (표시, 색)
+KINDS = {"official": ("✅ 오피셜", 0x2ECC71), "near": ("🔥 거의 오피셜", 0xE67E22), "free": ("🆓 FA", 0x9B59B6),
+         "listed": ("🏷️ 매물", 0x3498DB), "post": ("🗣️ 기자 글", 0xE74C3C), "link": ("👀 링크", 0xF1C40F), "article": ("📰 기사", 0x95A5A6)}
+# 디스코드 채널: (구단 공식 사이트, 제목이나 기자 글에서 찾을 이름)
+TEAMS = {"아스널": ("Arsenal.com", r"\b(arsenal|gunners|afc(?! (bournemouth|wimbledon)))\b"),
+         "첼시": ("Chelsea Football Club", r"\b(chelsea|cfc)\b"),
+         "리버풀": ("Liverpool FC", r"\b(liverpool|lfc)\b"),
+         "맨시티": ("Manchester City FC", r"\b(man(chester)? city|mcfc)\b"),
+         "맨유": ("Manchester United", r"\b(man(chester)? (utd|united)|mufc)\b"),
+         "토트넘": ("Tottenham Hotspur", r"\b(tottenham|spurs|thfc)\b")}
+
+
+def teams_in(title, source):
+    return [team for team, (site, name) in TEAMS.items() if source == site or re.search(name, title, re.I)]
 
 
 def classify(title, source):
@@ -97,11 +105,12 @@ def names(title):
     return {w.lower() for w in re.findall(r"\b[A-Z][A-Za-z]{3,}", plain)} - COMMON
 
 
-def is_repeat(kind, title, history):
+def is_repeat(kind, title, team, history):
     # shortcut: 고유명사 2개(또는 한쪽 전부)가 겹치면 같은 이적으로 봄, 중복/누락이 거슬리면 LLM 분류로 교체
     def same(a, b):
         return len(a & b) >= 2 or bool(a and b and (a <= b or b <= a))
-    return any(h["title"] == title or (h["kind"] == kind != "post" and same(names(title), names(h["title"]))) for h in history)
+    return any(h["title"] == title or (h["kind"] == kind != "post" and same(names(title), names(h["title"])))
+               for h in history if h.get("team", team) == team)
 
 
 def fetch(url):
@@ -261,7 +270,7 @@ def summarize(when, title, source, body):
 
 
 def embed(kind, when, title, source, link, korean, has_body):
-    _, label, color = KINDS[kind]
+    label, color = KINDS[kind]
     proof = "구단 공식 사이트" if source in CLUB_SITES else f"{source} 기사"
     if kind == "post":
         proof = f"{source}의 {'X' if 'x.com' in link else '블루스카이' if 'bsky.app' in link else '텔레그램'} 글"
@@ -302,7 +311,7 @@ def wait_for_copy(used, before):
 
 def setup():
     hooks = json.loads(WEBHOOKS.read_text(encoding="utf-8")) if WEBHOOKS.exists() and "--reset" not in sys.argv else {}
-    before, missing = clipboard(), [c for c in CHANNELS if c not in hooks]
+    before, missing = clipboard(), [c for c in TEAMS if c not in hooks]
     if missing:
         print("디스코드에서 아래 채널의 [웹후크 URL 복사]를 순서대로 누르세요. 붙여넣기는 필요 없습니다.")
     for n, channel in enumerate(missing, 1):
@@ -312,6 +321,13 @@ def setup():
     for channel in missing:
         post(hooks[channel], {"content": f"⚽ 연결 확인: 이 메시지는 **#{channel}** 에 보여야 합니다."})
     WEBHOOKS.write_text(json.dumps(hooks, ensure_ascii=False), encoding="utf-8")
+
+
+def save(history):
+    """한 건마다 저장해야 중간에 실패해도 재전송되지 않는다."""
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(STATE)
 
 
 def main(dry):
@@ -326,11 +342,12 @@ def main(dry):
     for kind, when, title, source, link in news:
         if time.monotonic() > deadline:
             break
-        if not kind or is_repeat(kind, title, history):
+        todo = [team for team in teams_in(title, source) if kind and not is_repeat(kind, title, team, history)]
+        if not todo:
             continue
-        channel, label, _ = KINDS[kind]
         if dry:
-            print(f"#{channel} {when:%m-%d %H:%M} {label} | {title} ({source})")
+            print(f"#{' #'.join(todo)} {when:%m-%d %H:%M} {KINDS[kind][0]} | {title} ({source})")
+            history += [{"kind": kind, "title": title, "team": team} for team in todo]
         else:
             link, body = (link, title) if kind == "post" else read_article(source, link)
             try:
@@ -340,20 +357,19 @@ def main(dry):
                 korean = None
                 if kind == "post":  # 이적과 무관한 글이 많아 확인 없이는 보내지 않고 다음 실행에 재시도
                     continue
-            try:
-                if korean and not korean["send"]:
-                    kind = "skip"
-                else:
-                    post(hooks[channel], embed(kind, when, title, source, link, korean, bool(body)))
-            except Exception as e:  # 채널 하나가 막혀도 나머지는 전송, 실패분은 다음 실행에 재시도
-                failed += 1
-                logging.warning("post failed #%s: %s", channel, e)
+            if korean and not korean["send"]:
+                history.append({"kind": "skip", "title": title, "at": datetime.now(timezone.utc).isoformat()})
+                save(history)
                 continue
-        history.append({"kind": kind, "title": title, "at": datetime.now(timezone.utc).isoformat()})
-        if not dry:  # 한 건마다 저장해야 중간에 실패해도 재전송되지 않음
-            tmp = STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(STATE)
+            for team in todo:
+                try:
+                    post(hooks[team], embed(kind, when, title, source, link, korean, bool(body)))
+                except Exception as e:  # 채널 하나가 막혀도 나머지는 전송, 실패한 채널만 다음 실행에 재시도
+                    failed += 1
+                    logging.warning("post failed #%s: %s", team, e)
+                    continue
+                history.append({"kind": kind, "title": title, "team": team, "at": datetime.now(timezone.utc).isoformat()})
+                save(history)
     if failed:
         raise RuntimeError(f"{failed}건 전송 실패")
 
