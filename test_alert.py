@@ -6,6 +6,7 @@ from email.utils import format_datetime
 import alert
 
 real_collect = alert.collect
+alert.os.environ.pop("SINCE", None)  # 서버에서 지난 소식을 올릴 때도 시험은 평소 조건으로
 from alert import classify, is_repeat
 
 CASES = [
