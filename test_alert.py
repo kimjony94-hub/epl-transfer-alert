@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from email.utils import format_datetime
 
 import alert
+
+real_collect = alert.collect
 from alert import classify, is_repeat
 
 CASES = [
@@ -73,7 +75,7 @@ now = format_datetime(datetime.now(timezone.utc))
 feed = ET.fromstring(f"<r><item><title>no date</title></item><item><title>bad</title><pubDate>x</pubDate></item>"
                      f"<item><title>good</title><link>u</link><pubDate>{now}</pubDate></item></r>").findall("item")
 alert.fetch = lambda url: feed
-assert {i[1] for i in alert.collect(1)} == {"good"}
+assert {i[1] for i in alert.collect(alert.datetime.now(alert.timezone.utc) - alert.timedelta(days=1))} == {"good"}
 
 # 텔레그램 이전 쪽을 못 읽어도 최신 글은 남는다
 def fake_page(url):
@@ -82,7 +84,7 @@ def fake_page(url):
     return ('<div class="tgme_widget_message_wrap"><div data-post="centredevils/9"><div class="tgme_widget_message_text">Sesko out @centredevils</div>'
             '<a href="https://t.me/centredevils/9"><time datetime="2026-12-26T14:00:00+00:00"></a>')
 real_open, alert.open_url = alert.open_url, fake_page
-assert [p[1:] for p in alert.telegram_posts("centredevils")] == [("Sesko out", "centredevils", "https://t.me/centredevils/9")]
+assert [p[1:] for p in alert.telegram_posts("centredevils", alert.datetime(2026, 12, 26, tzinfo=alert.timezone.utc))] == [("Sesko out", "centredevils", "https://t.me/centredevils/9")]
 alert.open_url = real_open
 
 # 디스코드가 저장을 확인해 준 경우에만 보낸 것으로 본다
@@ -100,20 +102,37 @@ try:
 except KeyError:
     pass
 
+# 지난 소식을 찾을 때 날짜 사이에 빈틈이 없고, 평소에는 하루치만 찾는다
+real_fetch, asked = alert.fetch, []
+alert.fetch = lambda url: asked.append(alert.urllib.parse.unquote_plus(url)) or []
+alert.time.sleep = lambda seconds: None
+now = datetime.now(timezone.utc)
+real_collect(now - alert.timedelta(days=1))
+assert not any("after:" in url for url in asked)
+asked.clear()
+real_collect(now - alert.timedelta(hours=24, minutes=30), daily=True)
+assert any(f"after:{(now - alert.timedelta(days=1)).date()} " in url for url in asked)
+asked.clear()
+real_collect(now - alert.timedelta(days=4), daily=True)
+for back in range(4, 0, -1):
+    day = (now - alert.timedelta(days=back)).date()
+    assert any(f"after:{day} before:{day + alert.timedelta(days=1)}" in url for url in asked), day
+alert.fetch = real_fetch
+
 # 한 채널만 실패하면 다음 실행에서 그 채널에만 다시 보낸다
 import tempfile
 from pathlib import Path
 alert.STATE = Path(tempfile.mkdtemp()) / "seen.json"
 alert.os.environ["WEBHOOKS_JSON"] = json.dumps({team: team for team in alert.TEAMS})
-alert.collect = lambda days: [(datetime.now(timezone.utc), one[0]["title"], "BBC", "https://x")]
+alert.collect = lambda cutoff, daily: [(datetime.now(timezone.utc), one[0]["title"], "BBC", "https://x")]
 alert.collect_posts = lambda days: []
 alert.read_article = lambda source, link: (link, "")
-alert.summarize = lambda *a: {"send": True, "title": "t", "summary": ["s"]}
+alert.summarize = lambda *a: {"send": True, "interview": False, "title": "t", "summary": ["s"]}
 got, broken = [], {"토트넘"}
-def fake_post(url, payload):
+def fake_post(url, payload, thread=None):
     if url in broken:
         raise RuntimeError("down")
-    got.append(url)
+    got.append(url if thread is None else (url, thread))
 alert.post = fake_post
 try:
     alert.main(False)
@@ -124,6 +143,28 @@ broken = set()
 alert.main(False)
 alert.main(False)
 assert got == ["맨시티", "토트넘"], got
+
+# 인터뷰는 스레드가 있는 구단만 그 스레드로 보낸다
+alert.STATE.unlink()
+got.clear()
+alert.INTERVIEWS = {"맨시티": "9"}
+alert.summarize = lambda *a: {"send": True, "interview": True, "title": "t", "summary": ["s"]}
+alert.main(False)
+assert got == [("맨시티", "9"), "토트넘"], got
+
+# 지난 소식을 올리다가 빠진 것이 있으면 실패로 알린다
+alert.os.environ["SINCE"] = "2026-12-20"
+alert.PROBLEMS.clear()
+alert.main(False)
+alert.PROBLEMS.append("x")
+try:
+    alert.main(False)
+    raise SystemExit("빠진 소식을 알리지 않음")
+except RuntimeError:
+    del alert.os.environ["SINCE"]
+
+# 검색어는 짧아야 구글이 날짜 조건까지 지킨다
+assert all(len(q) < 250 for q in alert.SEARCHES)
 
 # 설치 전에 복사돼 있던 주소는 무시하지만, 다른 것을 복사한 뒤 다시 복사하면 받는다
 a, b = "https://discord.com/api/webhooks/1/a", "https://discord.com/api/webhooks/2/b"

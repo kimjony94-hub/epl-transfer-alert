@@ -25,17 +25,15 @@ TRUSTED = CLUB_SITES | {"BBC", "BBC Sport", "Sky Sports", "The Guardian", "The N
 FEEDS = {"BBC": "https://feeds.bbci.co.uk/sport/football/rss.xml",
          "Sky Sports": "https://www.skysports.com/rss/12691",
          "The Guardian": "https://www.theguardian.com/football/transfer-window/rss"}
-PRESS = "(site:bbc.co.uk OR site:bbc.com OR site:skysports.com OR site:nytimes.com OR site:espn.com OR site:espn.co.uk OR site:reuters.com OR site:talksport.com OR site:theguardian.com)"
-SEARCHES = [
-    "(site:arsenal.com OR site:chelseafc.com OR site:liverpoolfc.com OR site:mancity.com OR site:manutd.com OR site:tottenhamhotspur.com) (signs OR joins OR signing OR loan OR departs OR transfer)",
-    PRESS + ' (Arsenal OR Chelsea OR Liverpool OR "Man City" OR "Man Utd" OR "Manchester United" OR "Manchester City" OR Tottenham) ("here we go" OR medical OR "agree deal" OR "agree fee" OR "deal agreed" OR signs OR joins OR leaves OR "set to join" OR "set to sign" OR "close to signing")',
-    PRESS + ' "Premier League" ("transfer listed" OR "transfer request" OR "available for transfer" OR "wants to leave" OR "can leave" OR "up for sale" OR "open to offers" OR "free to leave" OR "asking price" OR "free agent" OR "out of contract" OR "free transfer" OR "contract terminated")',
-    PRESS + ' (Arsenal OR Chelsea OR Liverpool OR "Man City" OR "Man Utd" OR "Manchester United" OR "Manchester City" OR Tottenham) transfer (linked OR interested OR target OR keen OR talks OR eye OR bid)',
-    PRESS + ' "Premier League" (transfer OR signing OR "January window")',
-]
+# 구글 뉴스는 검색어가 길면 뒷부분(날짜 조건 포함)을 무시하므로 언론사마다 짧게 나눈다
+SITES = ["bbc.co.uk", "bbc.com", "skysports.com", "nytimes.com", "espn.com", "espn.co.uk", "reuters.com", "talksport.com", "theguardian.com"]
+SEARCHES = [f'site:{site} (Arsenal OR Chelsea OR Liverpool OR Tottenham OR "Man City" OR "Man Utd" OR Manchester)'
+            " (transfer OR signs OR signing OR loan OR deal OR bid OR contract OR January)" for site in SITES]
+SEARCHES.append("(site:arsenal.com OR site:chelseafc.com OR site:liverpoolfc.com OR site:mancity.com OR site:manutd.com OR site:tottenhamhotspur.com)"
+                " (signs OR joins OR signing OR loan OR departs OR transfer OR contract)")
 
 WOMEN = r"\b(women|women's|wsl|nwsl)\b"
-JUNK = r"\b(quiz|podcast|gallery|predict\w*|tickets?|loan watch|fantasy|fpl|(19\d\d|20[01]\d)s?|nostalgia|classic transfer|cult hero|police|died|court)\b"
+JUNK = r"\b(quiz|podcast|gallery|predict\w*|tickets?|loan watch|fantasy|fpl|(19\d\d|20[01]\d)s?|nostalgia|classic transfer|cult hero|police|died|court|live updates|transfers, fixtures)\b"
 NOISE = (r"\b(gossip|papers?( talk)?:|paper talk|rumou?rs?|quiz|podcast|gallery|interview|analysis|loan watch|media watch"
          r"|behind the scenes|staff|head coach|appoint\w*|predict\w*|signs of|new (\S+ ){0,3}(deal|contract)|professional contract"
          r"|contract extension|re-signs?|denies|rules? out|ruled out|not for sale|no intention|reject\w*|collapse[sd]?|fail(s|ed)? to|not (tell\w*|told)|didn't want)\b|^(how|why|every|who|what)\b|\?")
@@ -68,6 +66,9 @@ TEAMS = {"아스널": ("Arsenal.com", r"\b(arsenal|gunners|afc(?! (bournemouth|w
          "맨시티": ("Manchester City FC", r"\b(man(chester)? city|mcfc)\b"),
          "맨유": ("Manchester United", r"\b(man(chester)? (utd|united)|mufc)\b"),
          "토트넘": ("Tottenham Hotspur", r"\b(tottenham|spurs|thfc)\b")}
+
+# 인터뷰를 따로 모으는 스레드: 구단 채널 이름 -> 스레드 id
+INTERVIEWS = {"맨유": "1586421458329149510"}
 
 
 def teams_in(title, source):
@@ -115,19 +116,41 @@ def is_repeat(kind, title, team, history):
                for h in history if h.get("team", team) == team)
 
 
+PROBLEMS = []  # 이번 실행에서 못 읽거나 못 보낸 것
+
+
+def problem(message, *args):
+    logging.warning(message, *args)
+    PROBLEMS.append(message % args)
+
+
 def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
         return ET.fromstring(r.read()).findall(".//item")
 
 
-def collect(days):
+def collect(cutoff, daily=False):
+    # 구글 뉴스는 검색 한 번에 100건까지만 주므로 여러 날이면 하루씩 나눠 찾는다
+    now, day, periods = datetime.now(timezone.utc), cutoff.astimezone(timezone.utc).date(), ["when:1d"]
+    while daily and day < now.date():  # 어제까지 채워야 최근 24시간과 이어짐
+        periods.append(f"after:{day} before:{day + timedelta(days=1)}")
+        day += timedelta(days=1)
     google = ["https://news.google.com/rss/search?" + urllib.parse.urlencode(
-        {"q": f"{q} when:{days}d", "hl": "en-GB", "gl": "GB", "ceid": "GB:en"}) for q in SEARCHES]
+        {"q": f"{period} {q}", "hl": "en-GB", "gl": "GB", "ceid": "GB:en"}) for q in SEARCHES for period in periods]
     sources = [(name, url) for name, url in FEEDS.items()] + [(None, url) for url in google]
     items, failed = [], 0
     for name, url in sources:
+        if daily:  # 지난 소식을 찾을 때는 검색이 80번쯤이라, 구글이 막지 않도록 쉬어 간다
+            time.sleep(3)
         try:
-            for item in fetch(url):
+            try:
+                found = fetch(url)
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or not daily:  # 평소에는 다음 실행이 곧 다시 찾음
+                    raise
+                time.sleep(60)
+                found = fetch(url)
+            for item in found:
                 source = name or item.findtext("source") or ""
                 about = " ".join([item.findtext("description") or "", *(c.text or "" for c in item.findall("category"))])
                 if re.search(r"\b(women|wsl|nwsl)\b", about, re.I):  # 제목만으로는 여자팀 기사인지 모를 때가 많음
@@ -143,19 +166,18 @@ def collect(days):
                 items.append((when, title, source, item.findtext("link")))
         except Exception as e:  # 피드 하나가 죽어도 나머지는 계속
             failed += 1
-            logging.warning("feed failed %s: %s", url[:80], e)
+            problem("feed failed %s: %s", url[:80], e)
     if failed == len(sources):
         raise RuntimeError("모든 피드 수집 실패")
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     return sorted(i for i in items if i[0] > cutoff)
 
 
-def post(url, payload):
+def post(url, payload, thread=None):
     body = json.dumps({"username": "EPL 이적봇", **payload, "allowed_mentions": {"parse": []}}).encode()
     for _ in range(3):
         try:
             # wait=true 여야 디스코드가 저장까지 확인하고 메시지 id를 돌려준다
-            with urllib.request.urlopen(urllib.request.Request(url + "?wait=true", body, {**UA, "Content-Type": "application/json"}), timeout=20) as r:
+            with urllib.request.urlopen(urllib.request.Request(url + "?wait=true" + (f"&thread_id={thread}" if thread else ""), body, {**UA, "Content-Type": "application/json"}), timeout=20) as r:
                 return json.load(r)["id"]
         except urllib.error.HTTPError as e:
             if e.code != 429:
@@ -203,15 +225,18 @@ def original_link(link):
     return url
 
 
-def telegram_posts(channel):
-    # shortcut: 최근 두 쪽(약 20~40개)만 읽음, 실행 간격이 길어져 글이 빠지면 쪽수를 늘릴 것
-    page = open_url(f"https://t.me/s/{channel}")
-    oldest = re.search(rf'data-post="{channel}/(\d+)"', page)
-    if oldest:
+def telegram_posts(channel, cutoff):
+    page = part = open_url(f"https://t.me/s/{channel}")
+    for _ in range(40):  # 한 쪽에 10~20개. cutoff 이전 글이 나올 때까지 거슬러 읽음
+        oldest, when = re.search(rf'data-post="{channel}/(\d+)"', part), re.search(r'datetime="([^"]+)"', part)
+        if not oldest or not when or datetime.fromisoformat(when[1]) < cutoff:
+            break
         try:
-            page = open_url(f"https://t.me/s/{channel}?before={oldest[1]}") + page
+            part = open_url(f"https://t.me/s/{channel}?before={oldest[1]}")
         except Exception as e:  # 이전 쪽을 못 읽어도 최신 글은 보냄
-            logging.warning("older posts failed %s: %s", channel, e)
+            problem("older posts failed %s: %s", channel, e)
+            break
+        page = part + page
     for block in page.split("tgme_widget_message_wrap")[1:]:
         text = re.search(r'class="tgme_widget_message_text[^>]*>(.*?)</div>', block, re.S)
         link = re.search(r'href="(https://x\.com/\w+/status/\d+)', block) or re.search(rf'href="(https://t\.me/{channel}/\d+)', block)
@@ -223,7 +248,7 @@ def telegram_posts(channel):
 
 
 def bluesky_posts(handle):
-    page = json.loads(open_url(f"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor={handle}&limit=30&filter=posts_no_replies"))
+    page = json.loads(open_url(f"https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor={handle}&limit=100&filter=posts_no_replies"))
     for item in page["feed"]:
         if "reason" not in item:  # 남의 글 공유는 제외
             post_ = item["post"]
@@ -231,14 +256,13 @@ def bluesky_posts(handle):
                    f"https://bsky.app/profile/{handle}/post/{post_['uri'].rsplit('/', 1)[1]}")
 
 
-def collect_posts(days):
+def collect_posts(cutoff):
     posts = []
-    for name, read in [*((c, lambda c=c: telegram_posts(c)) for c in TELEGRAM), *((h, lambda h=h: bluesky_posts(h)) for h in BLUESKY)]:
+    for name, read in [*((c, lambda c=c: telegram_posts(c, cutoff)) for c in TELEGRAM), *((h, lambda h=h: bluesky_posts(h)) for h in BLUESKY)]:
         try:
             posts += read()
         except Exception as e:
-            logging.warning("posts failed %s: %s", name, e)
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            problem("posts failed %s: %s", name, e)
     return sorted(p for p in posts if p[0] > cutoff and (p[2] in BEAT or re.search(EPL + CLUB_TAGS, p[1], re.I)) and not re.search(WOMEN, p[1], re.I))
 
 
@@ -263,11 +287,12 @@ send=false 로 할 것: 과거 이적을 돌아보는 옛날 이야기·회고·
 기자 SNS 글에 [@이름]처럼 원래 보도한 기자나 매체가 적혀 있으면 요약 마지막 항목에 "원출처: 이름"으로 남긴다. 인터뷰는 누가 한 말인지 밝힌다.
 그 외에는 send=true.
 title: 핵심을 담은 자연스러운 한국어 제목, 40자 안팎.
+interview: 감독·선수·구단 관계자가 직접 한 말을 전하는 것이 핵심이면 true. 기자의 보도나 해설이면 false.
 summary: 핵심 사실 2~3개. 각 항목은 한국어 한 문장으로, 문장을 그대로 번역하지 말고 새로 정리한다. 이적료·계약 기간·협상 단계가 있으면 우선한다.
 입력에 있는 사실만 쓴다. 본문이 없으면 제목에서 알 수 있는 내용만 한 항목으로 쓰고 배경지식을 덧붙이지 마라.
 보도·관심 단계를 확정처럼 쓰지 마라. 선수·구단 이름은 한국에서 흔히 쓰는 표기로, 한글로만 쓴다."""
-SCHEMA = {"type": "object", "required": ["send", "title", "summary"], "properties": {
-    "send": {"type": "boolean"}, "title": {"type": "string"}, "summary": {"type": "array", "items": {"type": "string"}}}}
+SCHEMA = {"type": "object", "required": ["send", "interview", "title", "summary"], "properties": {
+    "send": {"type": "boolean"}, "interview": {"type": "boolean"}, "title": {"type": "string"}, "summary": {"type": "array", "items": {"type": "string"}}}}
 
 
 def summarize(when, title, source, body):
@@ -287,7 +312,7 @@ def summarize(when, title, source, body):
 
 
 def embed(kind, when, title, source, link, korean, has_body):
-    label, color = KINDS[kind]
+    label, color = ("🎤 인터뷰", 0x1ABC9C) if korean and korean["interview"] else KINDS[kind]
     proof = "구단 공식 사이트" if source in CLUB_SITES else f"{source} 기사"
     if kind == "post":
         proof = f"{source}의 {'X' if 'x.com' in link else '블루스카이' if 'bsky.app' in link else '텔레그램'} 글"
@@ -352,12 +377,14 @@ def main(dry):
     history = [] if dry or not STATE.exists() else json.loads(STATE.read_text(encoding="utf-8"))
     keep = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat()
     history = [h for h in history if h["at"] > keep]
-    failed, deadline = 0, time.monotonic() + 150  # 마지막 한 건이 5분 걸려도 작업 제한 10분 안에 끝남. 남은 소식은 다음 실행에서 처리
-    days = 7 if dry else 1
-    news = [(classify(title, source), when, title, source, link) for when, title, source, link in collect(days)]
-    news += [("post", when, text, source, link) for when, text, source, link in collect_posts(days)]
+    since = os.environ.get("SINCE")  # 예: 2026-12-20 (한국 시간). 지난 소식을 한꺼번에 올릴 때만 지정
+    cutoff = datetime.fromisoformat(since + "T00:00+09:00") if since else datetime.now(timezone.utc) - timedelta(days=7 if dry else 1)
+    failed, deadline = 0, time.monotonic() + (3000 if since else 150)  # 마지막 한 건이 5분 걸려도 작업 제한 10분 안에 끝남. 남은 소식은 다음 실행에서 처리
+    news = [(classify(title, source), when, title, source, link) for when, title, source, link in collect(cutoff, daily=bool(since) or dry)]
+    news += [("post", when, text, source, link) for when, text, source, link in collect_posts(cutoff)]
     for kind, when, title, source, link in news:
         if time.monotonic() > deadline:
+            problem("시간이 모자라 남은 소식이 있음")
             break
         todo = [team for team in teams_in(title, source) if kind and not is_repeat(kind, title, team, history)]
         if not todo:
@@ -370,7 +397,7 @@ def main(dry):
             try:
                 korean = summarize(when, title[:100], f"기자 SNS ({source})" if kind == "post" else source, body)
             except Exception as e:  # 요약이 안 돼도 소식 자체는 보냄
-                logging.warning("summary failed: %s", e)
+                problem("summary failed: %s", e)
                 korean = None
                 if kind == "post":  # 이적과 무관한 글이 많아 확인 없이는 보내지 않고 다음 실행에 재시도
                     continue
@@ -380,7 +407,8 @@ def main(dry):
                 continue
             for team in todo:
                 try:
-                    post(hooks[team], embed(kind, when, title, source, link, korean, bool(body)))
+                    post(hooks[team], embed(kind, when, title, source, link, korean, bool(body)),
+                         INTERVIEWS.get(team) if korean and korean["interview"] else None)
                 except Exception as e:  # 채널 하나가 막혀도 나머지는 전송, 실패한 채널만 다음 실행에 재시도
                     failed += 1
                     logging.warning("post failed #%s: %s", team, e)
@@ -389,6 +417,8 @@ def main(dry):
                 save(history)
     if failed:
         raise RuntimeError(f"{failed}건 전송 실패")
+    if since and PROBLEMS:  # 지난 소식은 다음 실행이 채워 주지 않으므로 실패로 알린다. 같은 날짜로 다시 돌리면 빠진 것만 보냄
+        raise RuntimeError(f"지난 소식 중 빠진 것이 있음: {len(PROBLEMS)}건")
 
 
 if __name__ == "__main__":

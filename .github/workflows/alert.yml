@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: "2-59/5 * * * *"
   workflow_dispatch:
+    inputs:
+      since:
+        description: "지난 소식을 올릴 시작 날짜 (예: 2026-12-20). 평소에는 비워 둠"
+        default: ""
 permissions:
   contents: write # seen.json(보낸 소식 기록) 저장용
 concurrency:
@@ -12,12 +16,13 @@ jobs:
     # 저장소 변수 ENABLED=true 일 때만 자동 실행. 손으로 누르는 실행은 항상 됨
     if: github.event_name == 'workflow_dispatch' || vars.ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.since && 70 || 10 }}
     steps:
       - uses: actions/checkout@v5
       - run: npm install -g @anthropic-ai/claude-code
       - run: python3 test_alert.py && python3 alert.py
         env:
+          SINCE: ${{ inputs.since }}
           WEBHOOKS_JSON: ${{ secrets.WEBHOOKS_JSON }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       - if: always() # 일부 전송이 실패해도 보낸 것은 기록해야 중복되지 않음
