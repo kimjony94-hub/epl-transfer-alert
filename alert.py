@@ -39,9 +39,10 @@ JUNK = r"\b(quiz|podcast|gallery|predict\w*|tickets?|loan watch|fantasy|fpl|(19\
 NOISE = (r"\b(gossip|papers?( talk)?:|paper talk|rumou?rs?|quiz|podcast|gallery|interview|analysis|loan watch|media watch"
          r"|behind the scenes|staff|head coach|appoint\w*|predict\w*|signs of|new (\S+ ){0,3}(deal|contract)|professional contract"
          r"|contract extension|re-signs?|denies|rules? out|ruled out|not for sale|no intention|reject\w*|collapse[sd]?|fail(s|ed)? to|not (tell\w*|told)|didn't want)\b|^(how|why|every|who|what)\b|\?")
-MAYBE = r"\b(could|may|might|consider\w*|interest(ed)?|linked|target\w*|eye(s|ing)?|joins? .*(race|chase|battle)|no (deal|fee)|yet to agree|cancel\w*|emergency)\b"
+MAYBE = r"\b(could|may|might|consider\w*|interest(ed)?|linked|target\w*|eye(s|ing)?|joins? .*(race|chase|battle)|no (deal|fee)|if|likely to|(would|should)( \w+)? (sign|join|leave|complete)|(not|won['’]t|didn['’]t) (sign|join|leave)|yet to agree|cancel\w*|emergency)\b"
 OFFICIAL = (r"\b(signs|joins|rejoins|departs|leaves|unveils?|(?<!to )(sign|join)"
             r"|(completes?|completed|confirms?|confirmed|announces?|announced) .*(signing|transfer|move|switch|departure|exit|deal))\b")
+FUTURE = r"\b(will|(expected|due|poised) to)( (?!not\b)\w+)? (sign|join|rejoin|leave|depart|complete|confirm|announce|unveil)\b"
 NEAR = (r"\b(here we go|medical|imminent|done deal|advanced talks|on (the )?verge of|finalis\w+"
         r"|(agrees?|agreed|reach(es|ed)?) .{0,25}(deal|fee|terms|transfer|move|agreement|to sell)|(deal|fee|terms|move|transfer) .{0,12}agreed"
         r"|set to (join|sign|leave|complete|depart)|set for .*(move|exit|transfer|switch|medical)"
@@ -51,8 +52,8 @@ LISTED = (r"\b(transfer[- ]listed|transfer[- ]list|transfer request|available fo
 FREE = (r"\b(free agents?|out[- ]of[- ]contract|free transfer|on a free|pre-contract|released by|(is|are|been) released|contract (expires|terminated)"
         r"|(terminates?|cancels?) .{0,25}contract|mutual(ly)? (consent|agree\w*)|become a free)\b")
 LINK = (r"\b(linked|interest(ed)?|target(s|ed|ing)?|eye(s|ing)?|consider(s|ing)?|monitor(s|ing)?|keen on|want(s)? to sign|in talks|open(s|ed)? talks|hold(s)? talks"
-        r"|race (for|to sign)|chase|battle for|bid for|approach|enquir\w+|inquir\w+|shortlist\w*|pursu\w+|(could|may|might) (sign|join|move|leave)|radar|priority)\b")
-TRANSFER = (r"\b(transfers?|signings?|signs|loan(ed)?|january window|gossip|paper talk|papers|rumou?rs?|dealsheet|deadline day|free agents?"
+        r"|race (for|to sign)|chase|battle for|bid for|approach|enquir\w+|inquir\w+|shortlist\w*|pursu\w+|(could|may|might|would|should) (sign|join|move|leave)|radar|priority)\b")
+TRANSFER = (r"\b(transfers?|sign|join|signings?|signs|loan(ed)?|january window|gossip|paper talk|papers|rumou?rs?|dealsheet|deadline day|free agents?"
             r"|new (\S+ ){0,3}(deal|contract)|re-signs?|bid|departs)\b")
 NOT_STORY = r"\b(coach|manager|director|title|top four|relegation|injur\w+|fitness|record|sponsor\w*|ownership|refinance|lineup|team news)\b"
 NOT_PLAYER = r"\b(owner\w*|takeover|stake|shares|stadium|old trafford|club (put )?up for sale)\b"
@@ -72,9 +73,9 @@ def classify(title, source):
     big6, epl = source in CLUB_SITES or hit(BIG6), hit(EPL, f"{title} {source}")
     if not hit(NOISE):
         if big6 and not hit(MAYBE):
-            if hit(OFFICIAL):
+            if hit(OFFICIAL, re.sub(FUTURE, "", title, flags=re.I)):  # "will sign" 같은 예정은 아직 오피셜이 아님
                 return "official"
-            if hit(NEAR):
+            if hit(NEAR) or hit(OFFICIAL):
                 return "near"
         if epl and not hit(NOT_PLAYER):
             if hit(FREE):
@@ -122,7 +123,11 @@ def collect(days):
                     continue
                 title = (item.findtext("title") or "").strip().removesuffix(f" - {source}")
                 title = title.split(" | News | Official Site")[0].removesuffix(" - The Athletic")
-                when = parsedate_to_datetime(item.findtext("pubDate"))
+                try:
+                    when = parsedate_to_datetime(item.findtext("pubDate"))
+                except (TypeError, ValueError):  # 날짜가 깨진 기사만 건너뜀
+                    logging.warning("bad date, skipped: %s", title[:80])
+                    continue
                 when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
                 items.append((when, title, source, item.findtext("link")))
         except Exception as e:  # 피드 하나가 죽어도 나머지는 계속
@@ -138,12 +143,13 @@ def post(url, payload):
     body = json.dumps({"username": "EPL 이적봇", **payload, "allowed_mentions": {"parse": []}}).encode()
     for _ in range(3):
         try:
-            urllib.request.urlopen(urllib.request.Request(url, body, {**UA, "Content-Type": "application/json"}), timeout=20).close()
-            return
+            # wait=true 여야 디스코드가 저장까지 확인하고 메시지 id를 돌려준다
+            with urllib.request.urlopen(urllib.request.Request(url + "?wait=true", body, {**UA, "Content-Type": "application/json"}), timeout=20) as r:
+                return json.load(r)["id"]
         except urllib.error.HTTPError as e:
             if e.code != 429:
                 raise
-            time.sleep(float(e.headers.get("Retry-After", 5)))
+            time.sleep(min(float(e.headers.get("Retry-After", 5)), 30))
     raise RuntimeError("디스코드 전송 제한이 풀리지 않음")
 
 
@@ -281,10 +287,14 @@ def clipboard():
         root.destroy()
 
 
-def wait_for_copy(used):
+def wait_for_copy(used, before):
     """사용자가 새 웹후크 URL을 복사할 때까지 기다린다. 복사한 URL은 화면에 출력하지 않는다."""
     while True:
         text = clipboard()
+        if text == before:  # 실행 전에 복사돼 있던 값은 다시 복사하기 전까지 쓰지 않음
+            time.sleep(0.3)
+            continue
+        before = None
         if re.fullmatch(r"https://(\w+\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+", text) and text not in used:
             return text
         time.sleep(0.3)
@@ -292,12 +302,12 @@ def wait_for_copy(used):
 
 def setup():
     hooks = json.loads(WEBHOOKS.read_text(encoding="utf-8")) if WEBHOOKS.exists() and "--reset" not in sys.argv else {}
-    before, missing = clipboard(), [c for c in CHANNELS if c not in hooks]  # 실행 전에 복사돼 있던 값은 쓰지 않음
+    before, missing = clipboard(), [c for c in CHANNELS if c not in hooks]
     if missing:
         print("디스코드에서 아래 채널의 [웹후크 URL 복사]를 순서대로 누르세요. 붙여넣기는 필요 없습니다.")
     for n, channel in enumerate(missing, 1):
         print(f"[{n}/{len(missing)}] #{channel} 의 URL을 복사하세요...", end=" ", flush=True)
-        hooks[channel] = wait_for_copy([before, *hooks.values()])
+        hooks[channel] = wait_for_copy(hooks.values(), before)
         print("확인", flush=True)
     for channel in missing:
         post(hooks[channel], {"content": f"⚽ 연결 확인: 이 메시지는 **#{channel}** 에 보여야 합니다."})
@@ -309,7 +319,7 @@ def main(dry):
     history = [] if dry or not STATE.exists() else json.loads(STATE.read_text(encoding="utf-8"))
     keep = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat()
     history = [h for h in history if h["at"] > keep]
-    failed, deadline = 0, time.monotonic() + 150  # 작업 제한 4분 안에 끝내고, 남은 소식은 다음 실행에서 처리
+    failed, deadline = 0, time.monotonic() + 150  # 마지막 한 건이 5분 걸려도 작업 제한 10분 안에 끝남. 남은 소식은 다음 실행에서 처리
     days = 7 if dry else 1
     news = [(classify(title, source), when, title, source, link) for when, title, source, link in collect(days)]
     news += [("post", when, text, source, link) for when, text, source, link in collect_posts(days)]

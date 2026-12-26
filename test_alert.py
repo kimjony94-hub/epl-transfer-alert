@@ -1,3 +1,9 @@
+import io, json, logging
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import format_datetime
+
+import alert
 from alert import classify, is_repeat
 
 CASES = [
@@ -28,6 +34,12 @@ CASES = [
     ("Chelsea Ball died after police pursuit in Hednesford", "BBC", None),
     ("Allen for Sansom: 1980's bizarre transfer saga", "BBC", None),
     ("Arsenal star hands in transfer request", "Metro.co.uk", None),
+    ("Chelsea will sign striker next week", "BBC", "near"),
+    ("Arsenal expected to complete deal as Smith will join in January", "BBC", "near"),
+    ("Chelsea sign Smith, who will join in January", "BBC", "official"),
+    ("Chelsea would sign Smith if City agree", "BBC", "link"),
+    ("Smith will not join Arsenal", "BBC", "article"),
+    ("Liverpool won't sign Smith in January", "BBC", "article"),
 ]
 for title, source, want in CASES:
     assert classify(title, source) == want, (title, classify(title, source), want)
@@ -40,4 +52,35 @@ assert is_repeat("official", "Richarlison joins Trabzonspor from Spurs", [{"kind
 # 기자 글은 같은 선수의 후속 소식도 보내고, 똑같은 글만 막는다
 assert not is_repeat("post", "Here we go! Nusa to Arsenal", [{"kind": "post", "title": "Arsenal open talks for Antonio Nusa"}])
 assert is_repeat("post", "Here we go! Nusa to Arsenal", [{"kind": "skip", "title": "Here we go! Nusa to Arsenal"}])
+
+# 날짜가 깨진 기사 하나가 같은 피드의 다음 기사를 막지 않는다
+logging.disable()  # 일부러 깨뜨린 입력의 경고는 숨김
+now = format_datetime(datetime.now(timezone.utc))
+feed = ET.fromstring(f"<r><item><title>no date</title></item><item><title>bad</title><pubDate>x</pubDate></item>"
+                     f"<item><title>good</title><link>u</link><pubDate>{now}</pubDate></item></r>").findall("item")
+alert.fetch = lambda url: feed
+assert {i[1] for i in alert.collect(1)} == {"good"}
+
+# 디스코드가 저장을 확인해 준 경우에만 보낸 것으로 본다
+urls = []
+def fake_open(request, timeout):
+    urls.append(request.full_url)
+    return io.BytesIO(json.dumps(reply).encode())
+alert.urllib.request.urlopen = fake_open
+reply = {"id": "7"}
+assert alert.post("https://x/hook", {}) == "7" and urls == ["https://x/hook?wait=true"]
+reply = {}
+try:
+    alert.post("https://x/hook", {})
+    raise SystemExit("저장 확인이 없는데 성공으로 처리함")
+except KeyError:
+    pass
+
+# 설치 전에 복사돼 있던 주소는 무시하지만, 다른 것을 복사한 뒤 다시 복사하면 받는다
+a, b = "https://discord.com/api/webhooks/1/a", "https://discord.com/api/webhooks/2/b"
+copies = iter([a, a, "memo", a])
+alert.clipboard, alert.time.sleep = lambda: next(copies), lambda s: None
+assert alert.wait_for_copy([], a) == a and next(copies, None) is None
+copies = iter([a, b])
+assert alert.wait_for_copy([a], None) == b
 print("ok")
