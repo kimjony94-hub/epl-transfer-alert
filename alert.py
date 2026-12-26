@@ -395,7 +395,8 @@ def button(channel):
     body = {"content": "누르면 그 시점부터 최근 7일의 이적 소식을 팀별로 정리합니다.",
             "components": [{"type": 1, "components": [{"type": 2, "style": 1, "label": "정리본 보기", "emoji": {"name": "📋"}, "custom_id": "digest"}]}]}
     urllib.request.urlopen(urllib.request.Request(f"https://discord.com/api/v10/channels/{channel}/messages", json.dumps(body).encode(), {
-        **UA, "Content-Type": "application/json", "Authorization": f"Bot {os.environ['DISCORD_BOT_TOKEN']}"}), timeout=20).close()
+        "User-Agent": "DiscordBot (https://github.com/kimjony94-hub/epl-transfer-alert, 1.0)",  # 봇 요청은 이 형식이 아니면 403
+        "Content-Type": "application/json", "Authorization": f"Bot {os.environ['DISCORD_BOT_TOKEN']}"}), timeout=20).close()
 
 
 def embed(kind, when, title, source, link, korean, has_body):

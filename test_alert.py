@@ -230,6 +230,14 @@ wordy = [{**week[1], "link": "https://" + "a" * 5000}, {**week[0], "link": "http
 body = alert.weekly("첼시", end, wordy)["embeds"][0]["description"]
 assert len(body) <= 4096 and all(f"긴{n}가" in body for n in range(14)) and body.endswith("• 끝 ([근거](https://short))") and "aaa" not in body, body
 
+# 버튼은 디스코드가 봇에게 요구하는 이름 형식으로 보낸다
+requests, plain_open = [], alert.urllib.request.urlopen
+alert.urllib.request.urlopen = lambda request, timeout: requests.append(request) or io.BytesIO()
+alert.os.environ["DISCORD_BOT_TOKEN"] = "t"
+alert.button("5")
+assert requests[0].full_url.endswith("/channels/5/messages") and requests[0].get_header("User-agent").startswith("DiscordBot (")
+alert.urllib.request.urlopen = plain_open
+
 # 한 팀은 정리가, 한 팀은 전송이 실패해도 나머지 팀과 다음에 누를 버튼은 올라가고, 실행은 실패로 끝난다
 alert.STATE.write_text("[]", encoding="utf-8")
 real_weekly, real_post, order = alert.weekly, alert.post, []

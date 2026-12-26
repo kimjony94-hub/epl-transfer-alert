@@ -2,3 +2,4 @@ webhooks.json
 alert.log
 seen.tmp
 __pycache__/
+.wrangler/

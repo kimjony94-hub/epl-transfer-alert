@@ -1,0 +1,10 @@
+# 설치: cd button && npx wrangler deploy
+name = "epl-digest-button"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+DISCORD_PUBLIC_KEY = "da23a3c489897023effbea1e4fb1093b4d26f020f8f5b6c14ea9a82ba607aeb3" # 공개해도 되는 값
+
+# 비밀값 GITHUB_TOKEN 은 여기 적지 않고 `npx wrangler secret put GITHUB_TOKEN` 으로 넣는다
