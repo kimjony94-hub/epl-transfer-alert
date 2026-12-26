@@ -53,6 +53,10 @@ assert is_repeat("official", "Richarlison joins Trabzonspor from Spurs", "아스
 assert not is_repeat("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "post", "title": "Arsenal open talks for Antonio Nusa"}])
 assert is_repeat("post", "Here we go! Nusa to Arsenal", "아스널", [{"kind": "skip", "title": "Here we go! Nusa to Arsenal"}])
 
+# 연재 이름(DealSheet)만 같은 다른 편은 중복이 아니다
+assert not is_repeat("article", "The Transfer DealSheet: Latest for Arsenal", "아스널",
+                     [{"kind": "article", "title": "Arsenal January Transfer DealSheet: Latest on Nusa and Saliba"}])
+
 # 팀 이름으로 채널을 나누고, 두 팀이 나오면 두 채널에 모두 보낸다
 assert alert.teams_in("Man City agree deal with Spurs for Romero", "BBC") == ["맨시티", "토트넘"]
 assert alert.teams_in("Richarlison departs", "Tottenham Hotspur") == ["토트넘"]

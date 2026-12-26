@@ -97,7 +97,7 @@ def classify(title, source):
 
 COMMON = set("""arsenal chelsea liverpool manchester united city tottenham hotspur spurs aston villa premier league football club
 real madrid bayern munich inter milan atletico paris saint germain borussia dortmund bayer leverkusen saudi transfer centre live latest news
-striker midfielder defender goalkeeper winger forward england brazil january summer official""".split())
+striker midfielder defender goalkeeper winger forward england brazil january summer official dealsheet""".split())
 
 
 def names(title):
