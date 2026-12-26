@@ -1,0 +1,4 @@
+webhooks.json
+alert.log
+seen.tmp
+__pycache__/
