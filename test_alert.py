@@ -10,19 +10,19 @@ alert.os.environ.pop("SINCE", None)  # 서버에서 지난 소식을 올릴 때�
 from alert import classify, is_repeat, similar
 
 CASES = [
-    ("Spurs' Richarlison joins Trabzonspor, links up with Salah and Fabinho", "Reuters", "official"),
+    ("Spurs' Richarlison joins Trabzonspor, links up with Salah and Fabinho", "BBC", "official"),
     ("Richarlison departs", "Tottenham Hotspur", "official"),
     ("Gabriel Martinelli leaves Arsenal for Saudi Arabian club Al-Hilal in £60m deal", "The Guardian", "official"),
     ("Richarlison set for Trabzonspor transfer after Tottenham agree deal", "ESPN", "near"),
     ("Chelsea agree deal to sign Honest Ahanor", "Chelsea Football Club", "near"),
     ("Wilfried Gnonto: Leeds United forward hands in transfer request", "ESPN", "listed"),
-    ("Lucas Bergvall tells Tottenham he wants to leave as three Premier League rivals consider moves", "talkSPORT", "listed"),
+    ("Lucas Bergvall tells Tottenham he wants to leave as three Premier League rivals consider moves", "BBC", "listed"),
     ("Mike Penders signs new Chelsea contract!", "Chelsea Football Club", "article"),
     ("Arsenal may reignite Vinicius Jr interest in January", "ESPN", "link"),
     ("Everton striker joins Sunderland", "BBC", None),
     ("Man Utd put chunks of Old Trafford up for sale", "ESPN", None),
     ("Liverpool boosted as 23-year-old favours Anfield", "Liverpool FC", None),
-    ("Saka closing in on festive return for Arsenal", "Reuters", None),
+    ("Saka closing in on festive return for Arsenal", "BBC", None),
     ("Chelsea goalkeeper Mike Penders re-signs until 2033", "ESPN", "article"),
     ("Tottenham join chase for £30m Milan striker Krzysztof Piatek", "BBC", "link"),
     ("Blues and Real Madrid in talks over Courtois but no fee agreed for Chelsea keeper", "ESPN", "link"),
@@ -328,7 +328,7 @@ alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", "BBC", "https:
 alert.main(False)
 assert got == ["아스널", "아스널"], got
 # 제목이 똑같아도 등급표 기자의 서로 다른 기사는 모두 보내고, 등급이 없는 기사는 하나만 보낸다. 다음 실행에서는 다시 읽지도 보내지도 않는다
-twins = [(now, "Arsenal sign Kane", source, link, []) for source, link in (("BBC", "https://www.bbc.com/b1"), ("The Guardian", "https://g.com/b2"), ("BBC", "https://www.bbc.com/b3"), ("ESPN", "https://e.com/b4"))]
+twins = [(now, "Arsenal sign Kane", source, link, []) for source, link in (("BBC", "https://www.bbc.com/b1"), ("The Athletic", "https://g.com/b2"), ("BBC", "https://www.bbc.com/b3"), ("BBC Sport", "https://e.com/b4"))]
 opened = []
 for writers, posted in ((["Simon Stone"], 4), ([], 1)):
     alert.STATE.unlink()
@@ -342,7 +342,7 @@ for second, broken_runs, posted in (("Arsenal sign Kane", 2, 2), ("Arsenal sign 
     alert.STATE.unlink()
     got.clear(), opened.clear()
     alert.read_article = lambda source, link: (link, "b", []) if link.endswith("d1") else opened.append(link) or ((link, "", []) if len(opened) <= broken_runs else (link, "b", ["Simon Stone"]))
-    alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", "ESPN", "https://e.com/d1", []), (now, second, "BBC", "https://www.bbc.com/d2", [])]
+    alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", "BBC Sport", "https://e.com/d1", []), (now, second, "BBC", "https://www.bbc.com/d2", [])]
     for _ in range(9):
         alert.main(False)
     assert len(got) == posted and len(opened) == (1 if "Saka" in second else 3 if broken_runs == 2 else 7), (second, broken_runs, got, len(opened))
@@ -351,7 +351,7 @@ alert.STATE.unlink()
 got.clear()
 tries = []
 alert.read_article = lambda source, link: (link, "b", []) if link.endswith("d1") else (link, "b", ["Simon Stone"]) if len(tries) == 7 else (link, "", [])
-alert.collect = lambda cutoff, daily: tries.append(1) or [(now, "Arsenal sign Kane", "ESPN", "https://e.com/d1", [])] + [(now, "Arsenal sign Kane", "BBC", "https://www.bbc.com/d2", [])] * 3
+alert.collect = lambda cutoff, daily: tries.append(1) or [(now, "Arsenal sign Kane", "BBC Sport", "https://e.com/d1", [])] + [(now, "Arsenal sign Kane", "BBC", "https://www.bbc.com/d2", [])] * 3
 for sent in (1, 1, 1, 1, 1, 1, 2, 2):
     alert.main(False)
     assert len(got) == sent, (len(tries), got)
@@ -397,7 +397,7 @@ alert.STATE.unlink()
 got.clear()
 alert.read_article = lambda source, link: (link, "b", ["Simon Stone"])
 alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", source, link, []) for source, link in (
-    ("BBC", "https://www.bbc.com/news/1"), ("ESPN", "https://www.espn.com/news/1"), ("ESPN", "https://www.espn.com/news/1?id=2"), ("BBC", "https://www.bbc.co.uk/news/1?at_medium=RSS"))]
+    ("BBC", "https://www.bbc.com/news/1"), ("BBC Sport", "https://www.espn.com/news/1"), ("BBC Sport", "https://www.espn.com/news/1?id=2"), ("BBC", "https://www.bbc.co.uk/news/1?at_medium=RSS"))]
 alert.main(False)
 assert got == ["아스널"] * 3, got
 # 기자 글: 다른 기자의 똑같은 글은 보내고, 같은 기자가 똑같이 다시 올린 글은 한 번만 보낸다
@@ -416,13 +416,13 @@ alert.read_article, alert.collect_posts = real_reader, lambda cutoff: []
 
 # 미리보기도 같은 기준으로 거르고, 글쓴이를 아직 모르는 기사는 그렇다고 적는다
 import contextlib, io
-alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", source, link, writers) for source, link, writers in (
-    ("BBC", "https://www.bbc.com/c1", ["Simon Stone"]), ("ESPN", "https://e.com/c2", ["Rob Dawson"]), ("BBC", "https://www.bbc.co.uk/c1", ["Simon Stone"]), ("ESPN", "https://e.com/c3", []), ("football.london", "https://f.com/c4", []))]
+alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane" + " today" * ("c5" in link), source, link, writers) for source, link, writers in (
+    ("BBC", "https://www.bbc.com/c1", ["Simon Stone"]), ("BBC Sport", "https://e.com/c2", ["Rob Dawson"]), ("BBC", "https://www.bbc.co.uk/c1", ["Simon Stone"]), ("BBC Sport", "https://e.com/c3", []), ("football.london", "https://f.com/c4", []), ("ESPN", "https://e.com/c5", ["PA Media"]))]
 alert.collect_posts = lambda cutoff: [(now, "Here we go! Kane to Arsenal", who, f"https://x.com/p/{n}", []) for n, who in enumerate(("Fabrizio Romano", "David Ornstein", "Fabrizio Romano"))]
 with contextlib.redirect_stdout(io.StringIO()) as shown:
     alert.main(True)
 shown = shown.getvalue().splitlines()
-assert len(shown) == 6 and [("확인 전]" in s, "일 때만" in s) for s in shown if "sign Kane" in s] == [(False, False), (False, False), (True, False), (False, True)], shown
+assert len(shown) == 7 and [("확인 전]" in s, "일 때만" in s) for s in shown if "sign Kane" in s] == [(False, False), (False, False), (True, False), (False, True), (False, False)], shown
 alert.collect, alert.collect_posts = lambda cutoff, daily: [], lambda cutoff: []
 
 # 전달 계정: 인터뷰는 출처와 상관없이 인터뷰 스레드로, 그 밖의 글은 등급표 기자가 출처일 때만 보낸다
@@ -530,6 +530,16 @@ for found, posted, looked in (("b", ["John Cross"]), ["아스널"], 1), (("b", [
     alert.main(False), alert.main(False)
     assert got == posted and len(reads) == looked, (found, got, reads)
     assert len(alert.PROBLEMS) == (2 if looked == 2 else 0), alert.PROBLEMS  # 못 읽은 것은 문제로 남겨, 지난 소식을 올릴 때 빠진 것을 알린다
+# 등급이 없는 채로 올라올 수 있는 곳은 없다. ESPN 과 가디언도 등급표 기자나 PA 의 기사만 보낸다
+assert {s for s in [*alert.TRUSTED, *alert.FOREIGN, *alert.BLUESKY.values(), *alert.TELEGRAM.values()] if alert.rate(s, [])[0] == "등급 없음"} - alert.LISTED_ONLY - alert.RELAYS == {"Premier League"}
+for source, writer, posted in (("ESPN", "Rob Dawson", 1), ("ESPN", "ESPN", 0), ("The Guardian", "Jamie Jackson", 1), *(("The Guardian", pa, 1) for pa in ("PA", "PA Media", "Press Association")), ("ESPN", "BBC", 0), ("ESPN", "BBC Sport", 0), ("The Guardian", "The Athletic", 0), ("The Guardian", "John Crossman", 0), ("talkSPORT", "Simon Stone", 0)):
+    alert.STATE.unlink(missing_ok=True)
+    got.clear()
+    alert.read_article = lambda source, link: (link, "b", [writer])
+    alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", source, "https://x", [])]
+    alert.main(False)
+    assert len(got) == posted, (source, writer, got)
+alert.collect = lambda cutoff, daily: [(now, "Arsenal sign Kane", "football.london", "https://x", [])]
 # 본문만 읽히고 글쓴이가 비어 있으면 등급표 외 기자로 보지 않고 다시 확인한다. 끝내 없으면 버린다
 for found_at, posted, looked, text in ((3, ["아스널"], 3, "b"), (99, [], 7, "b"), (3, ["아스널"], 3, ""), (99, [], 7, "")):  # 화면을 아예 못 읽는 기사도 끝없이 다시 보지 않는다
     alert.STATE.unlink(missing_ok=True)

@@ -24,7 +24,7 @@ EPL = BIG6 + (r"|\b(premier league|aston villa|villa|bournemouth|brentford|brigh
 
 CLUB_SITES = {"Arsenal.com", "Chelsea Football Club", "Liverpool FC", "Manchester City FC", "Manchester United", "Tottenham Hotspur"}
 TRUSTED = CLUB_SITES | {"BBC", "BBC Sport", "The Guardian", "The New York Times", "The Athletic",
-                        "ESPN", "Reuters", "talkSPORT", "Premier League", "Evening Standard", "football.london", "The Mirror"}
+                        "ESPN", "Premier League", "Evening Standard", "football.london", "The Mirror"}
 
 FEEDS = {"BBC": "https://feeds.bbci.co.uk/sport/football/rss.xml",
          "The Guardian": "https://www.theguardian.com/football/transfer-window/rss",
@@ -33,10 +33,10 @@ FEEDS = {"BBC": "https://feeds.bbci.co.uk/sport/football/rss.xml",
          "The Mirror": "https://www.mirror.co.uk/sport/football/?service=rss",
          "Der Spiegel": "https://www.spiegel.de/sport/fussball/index.rss",
          "Ouest-France": "https://www.ouest-france.fr/rss/sport"}
-LISTED_ONLY = {"Evening Standard", "football.london", "The Mirror"}  # 등급표에 있는 기자가 쓴 기사만 받는 곳
+LISTED_ONLY = {"ESPN", "The Guardian", "Evening Standard", "football.london", "The Mirror"}  # 등급표에 있는 기자(또는 공신력 매체인 PA)가 쓴 기사만 받는 곳
 FOREIGN = {"Der Spiegel", "Ouest-France"}  # 영어 제목 규칙으로 나눌 수 없어, 이적 소식인지는 요약 단계가 판단
 # 구글 뉴스는 검색어가 길면 뒷부분(날짜 조건 포함)을 무시하므로 언론사마다 짧게 나눈다
-SITES = ["bbc.co.uk", "bbc.com", "nytimes.com", "espn.com", "espn.co.uk", "reuters.com", "talksport.com", "theguardian.com"]
+SITES = ["bbc.co.uk", "bbc.com", "nytimes.com", "espn.com", "espn.co.uk", "theguardian.com"]
 SEARCHES = [f'site:{site} (Arsenal OR Chelsea OR Liverpool OR Tottenham OR "Man City" OR "Man Utd" OR Manchester)'
             " (transfer OR signs OR signing OR loan OR deal OR bid OR contract OR January)" for site in SITES]
 SEARCHES.append("(site:arsenal.com OR site:chelseafc.com OR site:liverpoolfc.com OR site:mancity.com OR site:manutd.com OR site:tottenhamhotspur.com)"
@@ -117,6 +117,11 @@ def credited(text):
     """전달 계정의 글에 [@기자]나 (기자)로 적힌 원출처 가운데 등급표에 있는 기자 이름들"""
     marks = [re.sub(r"[^a-z0-9]", "", unaccent(m)) for group in re.findall(r"[\[(]([^\])]{2,60})[\])]", text) for m in re.split(r"[,/&]|\band\b", group)]
     return [X_NAMES[m] for m in marks if m in X_NAMES]
+
+
+def listed(authors):
+    """LISTED_ONLY 인 곳에서 받을 기사인지. 통신사라 다른 매체에 기사가 실리는 PA 만 기자 이름이 없어도 받는다."""
+    return bool(best(authors)) or any(a.strip() in {"PA", "PA Media", "Press Association"} for a in authors)
 
 
 def rate(source, authors):
@@ -276,7 +281,7 @@ def collect(cutoff, daily=False):
                 if not link:  # 근거로 보여 줄 주소가 없음
                     continue
                 authors = [e.text for e in item if e.tag.endswith(("creator", "author")) and plain(e.text or "")]
-                if source in LISTED_ONLY and authors and not best(authors):  # 글쓴이가 안 적힌 기사는 기사 화면에서 확인
+                if source in LISTED_ONLY and authors and not listed(authors):  # 글쓴이가 안 적힌 기사는 기사 화면에서 확인
                     continue
                 items.append((when, title, source, link, authors))
         except Exception as e:  # 피드 하나가 죽어도 나머지는 계속
@@ -301,7 +306,7 @@ def post(url, payload, thread=None):
     raise RuntimeError("디스코드 전송 제한이 풀리지 않음")
 
 
-NO_BOT = {"Reuters", "The New York Times", "The Athletic", "Ouest-France", "talkSPORT"}  # 자동 수집을 거부하는 곳은 제목만 사용
+NO_BOT = {"The New York Times", "The Athletic", "Ouest-France"}  # 자동 수집을 거부하는 곳은 제목만 사용
 
 
 # X는 무료로 읽을 수 없어, 무료로 읽히는 텔레그램·블루스카이 계정을 쓴다. 2026-12-27 기준 최근에도 글을 쓰는 계정만 남김.
@@ -310,7 +315,7 @@ TELEGRAM = {"FabrizioRomanoTG": "Fabrizio Romano", "centredevils": "centredevils
 BLUESKY = {"david-ornstein.bsky.social": "David Ornstein", "jacobsben.bsky.social": "Ben Jacobs",
            "migueldelaney.bsky.social": "Miguel Delaney", "srcollings.bsky.social": "Simon Collings",
            "charleswatts.bsky.social": "Charles Watts", "davidlynchlfc.co.uk": "David Lynch",
-           "alasdairgold.bsky.social": "Alasdair Gold", "jackpittbrooke.bsky.social": "Jack Pitt-Brooke",
+           "alasdairgold.bsky.social": "Alasdair Gold",
            "liamtwomey.bsky.social": "Liam Twomey", "nizaarkinsella.bsky.social": "Nizaar Kinsella",
            "amylawrence.bsky.social": "Amy Lawrence", "jaydmharris.bsky.social": "Jay Harris", "iandoylesport.bsky.social": "Ian Doyle",
            "ptgorst.bsky.social": "Paul Gorst", "andymitten.bsky.social": "Andy Mitten", "adamcrafton.bsky.social": "Adam Crafton",
@@ -325,7 +330,7 @@ BLUESKY = {"david-ornstein.bsky.social": "David Ornstein", "jacobsben.bsky.socia
 RELAYS = {"centredevils"}  # 남의 보도를 전하는 계정. 사용자가 고른 대로 등급표 기자가 원출처로 적힌 글과 인터뷰, 잡담만 받고, 등급은 원출처 기자로 매긴다
 # 한 구단만 맡는 계정은 글에 팀 이름이 없어도 그 팀 채널로 보낸다
 BEAT = {"centredevils": "맨유", "Simon Collings": "아스널", "Charles Watts": "아스널", "David Lynch": "리버풀",
-        "Alasdair Gold": "토트넘", "Jack Pitt-Brooke": "토트넘", "Liam Twomey": "첼시", "Nizaar Kinsella": "첼시",
+        "Alasdair Gold": "토트넘", "Liam Twomey": "첼시", "Nizaar Kinsella": "첼시",
         "Jay Harris": "토트넘", "Ian Doyle": "리버풀", "Paul Gorst": "리버풀"}
 CLUB_TAGS = r"|\b(afc|cfc|lfc|mcfc|mufc|thfc|nufc|avfc|efc)\b"
 
@@ -676,10 +681,10 @@ def main(dry):
 
         if dry:
             ranked = best([*authors, source])
-            sure = bool(kind == "post" or ranked or source in CLUB_SITES)  # 나머지는 실제로 보낼 때 기사 화면에서 글쓴이를 확인한다
+            sure = bool(kind == "post" or listed(authors) or source in CLUB_SITES)  # 나머지는 실제로 보낼 때 기사 화면에서 글쓴이를 확인한다
             todo = [team for team in todo if not repeated(kind, title, source, link, ranked, team, history, recent(), sure)]
             if todo:
-                later = "" if sure else " [글쓴이 확인 전: 등급표 기자일 때만 보냄]" if source in LISTED_ONLY else " [글쓴이 확인 전]"
+                later = "" if sure else " [글쓴이 확인 전: 등급표 기자나 PA일 때만 보냄]" if source in LISTED_ONLY else " [글쓴이 확인 전]"
                 print(f"#{' #'.join(todo)} {when:%m-%d %H:%M} {KINDS[kind]} | {title} ({' · '.join(rate(source, authors))}){later}")
             for team in todo:
                 note(kind, team=team, link=link)
@@ -689,7 +694,7 @@ def main(dry):
             else:
                 link, body, written_by = read_article(source, link)
                 authors = [name for name in authors + written_by if plain(name)]
-                if source in LISTED_ONLY and not best(authors):
+                if source in LISTED_ONLY and not listed(authors):
                     if authors or not retry():  # 등급표에 없는 기자의 기사이거나, 여러 번 봐도 글쓴이를 알 수 없는 기사
                         # 제목 대신 주소로 기록해야, 제목이 같은 다른 매체 기사까지 막지 않는다
                         note("skip", link)
